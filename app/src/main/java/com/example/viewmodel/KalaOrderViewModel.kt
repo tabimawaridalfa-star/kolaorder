@@ -379,7 +379,11 @@ class KalaOrderViewModel(application: Application) : AndroidViewModel(applicatio
             val msg = when (newStatus) {
                 OrderStatus.DIPROSES -> "Pesanan ${order.orderCode} mulai diproses dapur"
                 OrderStatus.SELESAI -> "Pesanan ${order.orderCode} selesai • Siap diambil pelanggan"
-                OrderStatus.DIBATALKAN -> "Pesanan ${order.orderCode} dibatalkan"
+                OrderStatus.DIBATALKAN -> if (order.status != OrderStatus.DIBATALKAN) {
+                    "Pesanan ${order.orderCode} dibatalkan • Stok menu dikembalikan"
+                } else {
+                    "Pesanan ${order.orderCode} sudah dibatalkan"
+                }
                 OrderStatus.MENUNGGU -> "Pesanan ${order.orderCode} dikembalikan ke antrean"
             }
             _snackbarMessages.tryEmit(msg)

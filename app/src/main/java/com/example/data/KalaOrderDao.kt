@@ -41,6 +41,9 @@ interface OrderDao {
     @Query("SELECT * FROM orders ORDER BY createdAtMillis DESC")
     fun observeAll(): Flow<List<OrderEntity>>
 
+    @Query("SELECT * FROM orders WHERE id = :orderId LIMIT 1")
+    suspend fun getById(orderId: Long): OrderEntity?
+
     @Query("SELECT COUNT(*) FROM orders")
     suspend fun count(): Int
 

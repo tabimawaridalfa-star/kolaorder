@@ -3,6 +3,8 @@ package com.example.data
 import android.content.Context
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -15,6 +17,8 @@ class KalaOrderRepository(
     private val botActivityLogDao: BotActivityLogDao,
     private val cashflowDao: CashflowDao,
 ) {
+    private val statusUpdateMutex = Mutex()
+
     val menuItems: Flow<List<MenuItemRecord>> = menuItemDao.observeAll().map { list ->
         list.map { it.toRecord() }
     }
@@ -86,7 +90,32 @@ class KalaOrderRepository(
     }
 
     suspend fun updateOrderStatus(orderId: Long, status: OrderStatus) {
-        orderDao.updateStatus(orderId, status.name)
+        statusUpdateMutex.withLock {
+            val existingOrder = orderDao.getById(orderId) ?: return
+            val oldStatus = OrderStatus.fromKey(existingOrder.status)
+            if (oldStatus == status) return
+
+            orderDao.updateStatus(orderId, status.name)
+
+            val items = OrderEntity.decodeLineItems(existingOrder.itemsJson)
+            when {
+                status == OrderStatus.DIBATALKAN && oldStatus != OrderStatus.DIBATALKAN -> {
+                    items.forEach { item ->
+                        if (item.menuCode.isNotBlank() && item.quantity > 0) {
+                            adjustMenuStock(item.menuCode, +item.quantity)
+                        }
+                    }
+                }
+
+                oldStatus == OrderStatus.DIBATALKAN && status != OrderStatus.DIBATALKAN -> {
+                    items.forEach { item ->
+                        if (item.menuCode.isNotBlank() && item.quantity > 0) {
+                            adjustMenuStock(item.menuCode, -item.quantity)
+                        }
+                    }
+                }
+            }
+        }
     }
 
     suspend fun saveMenuItem(item: MenuItemRecord) {
@@ -99,9 +128,12 @@ class KalaOrderRepository(
     }
 
     suspend fun adjustMenuStock(code: String, delta: Int) {
-        val current = menuItemDao.getByCode(code) ?: return
+        val trimmedCode = code.trim()
+        val current = menuItemDao.getByCode(trimmedCode)
+            ?: menuItemDao.getByCode(trimmedCode.uppercase())
+            ?: return
         val nextStock = (current.stock + delta).coerceAtLeast(0)
-        menuItemDao.updateStock(code, nextStock)
+        menuItemDao.updateStock(current.code, nextStock)
     }
 
     suspend fun deleteMenuItem(code: String) {
@@ -211,10 +243,8 @@ class KalaOrderRepository(
 
         // Decrement stock for ordered menu items
         items.forEach { line ->
-            val menu = menuItemDao.getByCode(line.menuCode)
-            if (menu != null) {
-                val updatedStock = (menu.stock - line.quantity).coerceAtLeast(0)
-                menuItemDao.updateStock(menu.code, updatedStock)
+            if (line.menuCode.isNotBlank() && line.quantity > 0) {
+                adjustMenuStock(line.menuCode, -line.quantity)
             }
         }
         return orderCode
