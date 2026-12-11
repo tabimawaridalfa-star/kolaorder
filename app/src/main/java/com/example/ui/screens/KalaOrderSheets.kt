@@ -1,5 +1,7 @@
 package com.example.ui.screens
 
+import com.example.ui.theme.StatusDibatalkanBg
+import com.example.ui.theme.StatusDibatalkanBorder
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
