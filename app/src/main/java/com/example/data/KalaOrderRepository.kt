@@ -1,6 +1,7 @@
 package com.example.data
 
 import android.content.Context
+import androidx.room.withTransaction
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.sync.Mutex
@@ -16,6 +17,7 @@ class KalaOrderRepository(
     private val botContactStateDao: BotContactStateDao,
     private val botActivityLogDao: BotActivityLogDao,
     private val cashflowDao: CashflowDao,
+    private val database: KalaOrderDatabase? = null,
 ) {
     private val statusUpdateMutex = Mutex()
 
@@ -183,6 +185,44 @@ class KalaOrderRepository(
         }
     }
 
+    suspend fun exportBackupJson(): String {
+        val settings = botSettingsDao.get() ?: BotSettingsEntity.fromDomain(BotSettings())
+        val menus = menuItemDao.getAllSnapshot()
+        val orders = orderDao.getAllSnapshot()
+        val cashflows = cashflowDao.getAllSnapshot()
+        return KalaOrderBackupEngine.exportJson(
+            settings = settings,
+            menus = menus,
+            orders = orders,
+            cashflows = cashflows,
+        )
+    }
+
+    suspend fun restoreFromBackupJson(rawJson: String): BackupRestoreSummary {
+        val payload = KalaOrderBackupEngine.parseBackupJson(rawJson)
+        val runRestore: suspend () -> BackupRestoreSummary = {
+            orderDao.clearAll()
+            cashflowDao.clearAll()
+            menuItemDao.clearAll()
+            botSettingsDao.save(payload.settings)
+            if (payload.menus.isNotEmpty()) {
+                menuItemDao.upsertAll(payload.menus)
+            }
+            if (payload.orders.isNotEmpty()) {
+                orderDao.insertAll(payload.orders)
+            }
+            if (payload.cashflows.isNotEmpty()) {
+                cashflowDao.upsertAll(payload.cashflows)
+            }
+            BackupRestoreSummary(
+                menuCount = payload.menus.size,
+                orderCount = payload.orders.size,
+                cashflowCount = payload.cashflows.size,
+            )
+        }
+        return database?.withTransaction { runRestore() } ?: runRestore()
+    }
+
     suspend fun resetSelectedData(selection: DataResetSelection) {
         if (selection.clearOrders) {
             orderDao.clearAll()
@@ -212,42 +252,66 @@ class KalaOrderRepository(
         cashflowDao.deleteById(id)
     }
 
+    suspend fun getOrderByCode(orderCode: String): OrderRecord? =
+        orderDao.getByOrderCode(orderCode.trim())?.toRecord()
+
+    suspend fun updateOrderPaymentStatus(
+        orderId: Long,
+        isPaid: Boolean,
+        paymentMethod: PaymentMethod,
+        paidAmount: Int,
+    ) {
+        orderDao.updatePaymentStatus(
+            orderId = orderId,
+            isPaid = isPaid,
+            paymentMethod = paymentMethod.name,
+            paidAmount = if (isPaid) paidAmount.coerceAtLeast(0) else 0,
+        )
+    }
+
     suspend fun createOrder(
         customerName: String,
         customerPhone: String,
         channel: OrderChannel,
         items: List<OrderLineItem>,
         note: String,
-        existingOrderCount: Int? = null,
-    ): String {
-        val baseCount = existingOrderCount ?: orderDao.count()
-        val nextNumber = baseCount + 1
-        val orderCode = "KO-${nextNumber.toString().padStart(4, '0')}"
-        val total = items.sumOf { it.subtotal }
-        val now = System.currentTimeMillis()
-        val timeLabel = SimpleDateFormat("HH:mm", Locale("in", "ID")).format(Date(now))
+        paymentMethod: PaymentMethod = PaymentMethod.TUNAI,
+        paidAmount: Int = 0,
+        isPaid: Boolean = true,
+    ): String = statusUpdateMutex.withLock {
+        val runBlock: suspend () -> String = {
+            val nextNumber = orderDao.getMaxId() + 1L
+            val orderCode = "KO-${nextNumber.toString().padStart(4, '0')}"
+            val total = items.sumOf { it.subtotal }
+            val now = System.currentTimeMillis()
+            val timeLabel = SimpleDateFormat("HH:mm", Locale("in", "ID")).format(Date(now))
 
-        val entity = OrderEntity(
-            orderCode = orderCode,
-            customerName = customerName.ifBlank { "Pelanggan Walk-in" },
-            customerPhone = customerPhone.ifBlank { "-" },
-            channel = channel.name,
-            status = OrderStatus.MENUNGGU.name,
-            itemsJson = OrderEntity.encodeLineItems(items),
-            totalAmount = total,
-            note = note.trim(),
-            timestampLabel = timeLabel,
-            createdAtMillis = now,
-        )
-        orderDao.insert(entity)
+            val entity = OrderEntity(
+                orderCode = orderCode,
+                customerName = customerName.ifBlank { "Pelanggan Walk-in" },
+                customerPhone = customerPhone.ifBlank { "-" },
+                channel = channel.name,
+                status = OrderStatus.MENUNGGU.name,
+                itemsJson = OrderEntity.encodeLineItems(items),
+                totalAmount = total,
+                note = note.trim(),
+                timestampLabel = timeLabel,
+                createdAtMillis = now,
+                paymentMethod = paymentMethod.name,
+                paidAmount = if (isPaid) paidAmount.coerceAtLeast(0) else 0,
+                isPaid = isPaid,
+            )
+            orderDao.insert(entity)
 
-        // Decrement stock for ordered menu items
-        items.forEach { line ->
-            if (line.menuCode.isNotBlank() && line.quantity > 0) {
-                adjustMenuStock(line.menuCode, -line.quantity)
+            // Decrement stock for ordered menu items atomically with the order insert
+            items.forEach { line ->
+                if (line.menuCode.isNotBlank() && line.quantity > 0) {
+                    adjustMenuStock(line.menuCode, -line.quantity)
+                }
             }
+            orderCode
         }
-        return orderCode
+        database?.withTransaction { runBlock() } ?: runBlock()
     }
 
     /**
@@ -310,206 +374,6 @@ class KalaOrderRepository(
         }
     }
 
-    private fun initialSeedMenu(): List<MenuItemEntity> = listOf(
-        MenuItemEntity("A1", "Nasi Goreng Spesial", MenuCategory.MAKANAN.name, 22000, 18, true),
-        MenuItemEntity("A2", "Ayam Geprek Sambal Matah", MenuCategory.MAKANAN.name, 20000, 14, true),
-        MenuItemEntity("A3", "Mie Goreng Jawa Kumplit", MenuCategory.MAKANAN.name, 18000, 4, true),
-        MenuItemEntity("A4", "Soto Ayam Lamongan", MenuCategory.MAKANAN.name, 19000, 11, true),
-        MenuItemEntity("B1", "Es Teh Manis Jumbo", MenuCategory.MINUMAN.name, 6000, 32, true),
-        MenuItemEntity("B2", "Es Jeruk Peras Segar", MenuCategory.MINUMAN.name, 8000, 20, true),
-        MenuItemEntity("B3", "Kopi Susu Gula Aren", MenuCategory.MINUMAN.name, 15000, 3, true),
-        MenuItemEntity("C1", "Tahu Crispy Lada Garam", MenuCategory.CAMILAN.name, 12000, 15, true),
-        MenuItemEntity("C2", "Pisang Goreng Cokelat Keju", MenuCategory.CAMILAN.name, 14000, 0, false),
-    )
-
-    private fun initialSeedOrders(): List<OrderEntity> {
-        val now = System.currentTimeMillis()
-        val minute = 60_000L
-        return listOf(
-            OrderEntity(
-                orderCode = "KO-0145",
-                customerName = "Rina Kusuma",
-                customerPhone = "+62 813-8821-0094",
-                channel = OrderChannel.WHATSAPP.name,
-                status = OrderStatus.MENUNGGU.name,
-                itemsJson = OrderEntity.encodeLineItems(
-                    listOf(
-                        OrderLineItem("A1", "Nasi Goreng Spesial", 2, 22000),
-                        OrderLineItem("B1", "Es Teh Manis Jumbo", 2, 6000),
-                    )
-                ),
-                totalAmount = 56000,
-                note = "Pedas sedang, tanpa acar timun",
-                timestampLabel = "12:18",
-                createdAtMillis = now - 2 * minute,
-            ),
-            OrderEntity(
-                orderCode = "KO-0144",
-                customerName = "Budi Santoso",
-                customerPhone = "+62 857-2104-5531",
-                channel = OrderChannel.WHATSAPP.name,
-                status = OrderStatus.MENUNGGU.name,
-                itemsJson = OrderEntity.encodeLineItems(
-                    listOf(
-                        OrderLineItem("A2", "Ayam Geprek Sambal Matah", 1, 20000),
-                        OrderLineItem("C1", "Tahu Crispy Lada Garam", 1, 12000),
-                        OrderLineItem("B2", "Es Jeruk Peras Segar", 1, 8000),
-                    )
-                ),
-                totalAmount = 40000,
-                note = "Sambal dipisah, ambil jam 12:35",
-                timestampLabel = "12:14",
-                createdAtMillis = now - 6 * minute,
-            ),
-            OrderEntity(
-                orderCode = "KO-0143",
-                customerName = "Dimas Pratama",
-                customerPhone = "Meja 04",
-                channel = OrderChannel.KASIR.name,
-                status = OrderStatus.DIPROSES.name,
-                itemsJson = OrderEntity.encodeLineItems(
-                    listOf(
-                        OrderLineItem("A3", "Mie Goreng Jawa Kumplit", 2, 18000),
-                        OrderLineItem("B3", "Kopi Susu Gula Aren", 1, 15000),
-                    )
-                ),
-                totalAmount = 51000,
-                note = "Makan di tempat, kuah dipisah",
-                timestampLabel = "12:08",
-                createdAtMillis = now - 12 * minute,
-            ),
-            OrderEntity(
-                orderCode = "KO-0142",
-                customerName = "Siti Rahmawati",
-                customerPhone = "+62 812-9045-3110",
-                channel = OrderChannel.WHATSAPP.name,
-                status = OrderStatus.DIPROSES.name,
-                itemsJson = OrderEntity.encodeLineItems(
-                    listOf(
-                        OrderLineItem("A4", "Soto Ayam Lamongan", 3, 19000),
-                        OrderLineItem("B1", "Es Teh Manis Jumbo", 3, 6000),
-                    )
-                ),
-                totalAmount = 75000,
-                note = "Koya dibanyakin ya kak",
-                timestampLabel = "12:02",
-                createdAtMillis = now - 18 * minute,
-            ),
-            OrderEntity(
-                orderCode = "KO-0141",
-                customerName = "Hendra Wijaya",
-                customerPhone = "+62 818-4402-7721",
-                channel = OrderChannel.WHATSAPP.name,
-                status = OrderStatus.SELESAI.name,
-                itemsJson = OrderEntity.encodeLineItems(
-                    listOf(
-                        OrderLineItem("A1", "Nasi Goreng Spesial", 3, 22000),
-                        OrderLineItem("A2", "Ayam Geprek Sambal Matah", 2, 20000),
-                        OrderLineItem("B1", "Es Teh Manis Jumbo", 4, 6000),
-                    )
-                ),
-                totalAmount = 130000,
-                note = "Bungkus rapat untuk kantor",
-                timestampLabel = "11:46",
-                createdAtMillis = now - 34 * minute,
-            ),
-            OrderEntity(
-                orderCode = "KO-0140",
-                customerName = "Ayu Lestari",
-                customerPhone = "Takeaway Kasir",
-                channel = OrderChannel.KASIR.name,
-                status = OrderStatus.SELESAI.name,
-                itemsJson = OrderEntity.encodeLineItems(
-                    listOf(
-                        OrderLineItem("A4", "Soto Ayam Lamongan", 2, 19000),
-                        OrderLineItem("B2", "Es Jeruk Peras Segar", 2, 8000),
-                    )
-                ),
-                totalAmount = 54000,
-                note = "",
-                timestampLabel = "11:25",
-                createdAtMillis = now - 55 * minute,
-            ),
-            OrderEntity(
-                orderCode = "KO-0139",
-                customerName = "Fajar Nugroho",
-                customerPhone = "+62 821-6619-8320",
-                channel = OrderChannel.WHATSAPP.name,
-                status = OrderStatus.DIBATALKAN.name,
-                itemsJson = OrderEntity.encodeLineItems(
-                    listOf(
-                        OrderLineItem("C2", "Pisang Goreng Cokelat Keju", 2, 14000),
-                    )
-                ),
-                totalAmount = 28000,
-                note = "Stok pisang goreng habis",
-                timestampLabel = "11:10",
-                createdAtMillis = now - 70 * minute,
-            ),
-        )
-    }
-
-    private fun initialSeedCashflow(): List<CashflowEntryEntity> {
-        val now = System.currentTimeMillis()
-        val day = 86_400_000L
-        val fmt = SimpleDateFormat("dd MMM yyyy", Locale("in", "ID"))
-
-        fun labelFor(millis: Long): String = fmt.format(Date(millis))
-
-        val twoDaysAgo = now - 2 * day
-        val yesterday = now - day
-        val earlierToday = now - 3 * 3_600_000L
-        val recentToday = now - 45 * 60_000L
-
-        return listOf(
-            CashflowEntryEntity(
-                type = CashflowType.CAPITAL.name,
-                category = "Modal Awal",
-                title = "Modal Kas Awal Bulan",
-                amount = 1_500_000,
-                note = "Dana operasional dan belanja awal warung",
-                dateLabel = labelFor(twoDaysAgo),
-                createdAtMillis = twoDaysAgo,
-            ),
-            CashflowEntryEntity(
-                type = CashflowType.EXPENSE.name,
-                category = "Bahan Baku",
-                title = "Belanja Pasar Pagi (Ayam, Beras, Bumbu)",
-                amount = 95_000,
-                note = "Stok bahan dapur utama harian",
-                dateLabel = labelFor(earlierToday),
-                createdAtMillis = earlierToday,
-            ),
-            CashflowEntryEntity(
-                type = CashflowType.EXPENSE.name,
-                category = "Gas & Listrik",
-                title = "Isi Ulang Gas LPG 3kg (2 Tabung)",
-                amount = 44_000,
-                note = "Cadangan dapur utama",
-                dateLabel = labelFor(yesterday),
-                createdAtMillis = yesterday,
-            ),
-            CashflowEntryEntity(
-                type = CashflowType.EXPENSE.name,
-                category = "Kemasan",
-                title = "Cup Es Jumbo & Kotak Nasi Kraft",
-                amount = 35_000,
-                note = "Stok kemasan takeaway & pesanan WA",
-                dateLabel = labelFor(recentToday),
-                createdAtMillis = recentToday,
-            ),
-            CashflowEntryEntity(
-                type = CashflowType.OTHER_INCOME.name,
-                category = "Catering / Pesanan Khusus",
-                title = "DP Pesanan Nasi Kotak Rapat RT",
-                amount = 150_000,
-                note = "Uang muka 10 kotak nasi goreng spesial",
-                dateLabel = labelFor(yesterday + 3_600_000L),
-                createdAtMillis = yesterday + 3_600_000L,
-            ),
-        )
-    }
-
     companion object {
         fun fromContext(context: Context): KalaOrderRepository {
             val db = KalaOrderDatabase.getInstance(context)
@@ -520,6 +384,7 @@ class KalaOrderRepository(
                 botContactStateDao = db.botContactStateDao(),
                 botActivityLogDao = db.botActivityLogDao(),
                 cashflowDao = db.cashflowDao(),
+                database = db,
             )
         }
     }

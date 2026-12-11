@@ -63,6 +63,7 @@ import com.example.data.MenuItemRecord
 import com.example.data.OrderChannel
 import com.example.data.OrderLineItem
 import com.example.data.OrderRecord
+import com.example.data.PaymentMethod
 import com.example.data.OrderStatus
 import com.example.data.RupiahFormatter
 import com.example.ui.components.KalaBottomSheetDragHandle
@@ -102,6 +103,7 @@ fun OrderDetailBottomSheet(
     botSettings: BotSettings,
     onDismiss: () -> Unit,
     onUpdateStatus: (OrderStatus) -> Unit,
+    onTogglePaid: (Boolean) -> Unit,
     onSendWhatsAppStatus: (OrderRecord, String) -> Unit,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -238,16 +240,48 @@ fun OrderDetailBottomSheet(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
-                    Text(
-                        text = "Total Pembayaran",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = TextPrimary,
-                    )
+                    Column {
+                        Text(
+                            text = "Total Pembayaran",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = TextPrimary,
+                        )
+                        Text(
+                            text = if (!order.isPaid) {
+                                "Status Bayar: Kasbon / Belum Lunas"
+                            } else {
+                                "Lunas • ${order.paymentMethod.label}" +
+                                    if (order.paymentMethod == PaymentMethod.TUNAI && order.paidAmount > 0) {
+                                        " • Bayar ${RupiahFormatter.format(order.paidAmount)} • Kembali ${RupiahFormatter.format(order.changeAmount)}"
+                                    } else {
+                                        ""
+                                    }
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (order.isPaid) TextSecondary else StatusMenungguText,
+                        )
+                    }
                     Text(
                         text = RupiahFormatter.format(order.totalAmount),
                         style = KalaOrderMonoStyles.MetricLarge,
                         color = PrimaryEmerald,
                     )
+                }
+
+                if (order.status != OrderStatus.DIBATALKAN) {
+                    if (!order.isPaid) {
+                        KalaPrimaryButton(
+                            text = "Tandai Sudah Lunas",
+                            onClick = { onTogglePaid(true) },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    } else {
+                        KalaSecondaryButton(
+                            text = "Ubah ke Kasbon / Belum Lunas",
+                            onClick = { onTogglePaid(false) },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
                 }
 
                 if (order.channel == OrderChannel.WHATSAPP) {
@@ -346,7 +380,7 @@ fun NewOrderBottomSheet(
     menuItems: List<MenuItemRecord>,
     onDismiss: () -> Unit,
     onSimulateNotification: (String, String, String, Boolean, (BotReplyDecision) -> Unit) -> Unit,
-    onSubmitManualOrder: (String, String, OrderChannel, List<OrderLineItem>, String) -> Unit,
+    onSubmitManualOrder: (String, String, OrderChannel, List<OrderLineItem>, String, PaymentMethod, Int, Boolean) -> Unit,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var channel by remember { mutableStateOf(initialChannel) }
@@ -361,6 +395,9 @@ fun NewOrderBottomSheet(
     var lastBotDecision by remember { mutableStateOf<BotReplyDecision?>(null) }
 
     var note by remember { mutableStateOf("Pedas sedang, sambal dipisah") }
+    var paymentMethod by remember { mutableStateOf(PaymentMethod.TUNAI) }
+    var isPaid by remember { mutableStateOf(true) }
+    var paidAmountText by remember { mutableStateOf("") }
     val manualQtyMap = remember { mutableStateMapOf<String, Int>() }
 
     val manualItems = menuItems.mapNotNull { menu ->
@@ -368,11 +405,16 @@ fun NewOrderBottomSheet(
         if (qty > 0) OrderLineItem(menu.code, menu.name, qty, menu.price) else null
     }
     val manualTotalAmount = manualItems.sumOf { it.subtotal }
+    val parsedPaidAmount = paidAmountText.filter { it.isDigit() }.toIntOrNull() ?: 0
+    val resolvedPaidAmount = if (paymentMethod == PaymentMethod.TUNAI) parsedPaidAmount else manualTotalAmount
+    val manualChangeAmount = (resolvedPaidAmount - manualTotalAmount).coerceAtLeast(0)
 
     val quickWaPresets = listOf(
         "Sapaan (Menu)" to "Halo kak, ada menu apa hari ini?",
         "Order 2 A1, 2 B1" to "Pesan 2 A1 pedas sedang, 2 B1 es teh",
         "Kata MENU" to "MENU",
+        "Cek STATUS" to "STATUS KO-0001",
+        "BATAL Order" to "BATAL KO-0001",
         "Stok Habis (C2)" to "Kak pesan 2 C2 ya",
     )
 
@@ -519,9 +561,12 @@ fun NewOrderBottomSheet(
                         val outcome = decision.outcome
                         val (bg, fg, border) = when (outcome) {
                             BotLogOutcome.CREATED_ORDER -> Triple(StatusSelesaiBg, StatusSelesaiText, StatusSelesaiBorder)
-                            BotLogOutcome.SENT_WELCOME -> Triple(StatusDiprosesBg, StatusDiprosesText, StatusDiprosesBorder)
+                            BotLogOutcome.SENT_WELCOME, BotLogOutcome.CHECKED_STATUS ->
+                                Triple(StatusDiprosesBg, StatusDiprosesText, StatusDiprosesBorder)
                             BotLogOutcome.OUT_OF_STOCK, BotLogOutcome.SENT_CLOSED, BotLogOutcome.IGNORED_COOLDOWN ->
                                 Triple(StatusMenungguBg, StatusMenungguText, StatusMenungguBorder)
+                            BotLogOutcome.CANCELLED_ORDER, BotLogOutcome.FAILED_REPLY ->
+                                Triple(StatusDibatalkanBg, StatusDibatalkanText, StatusDibatalkanBorder)
                             else -> Triple(FillSubtle, TextSecondary, BorderSubtle)
                         }
 
@@ -681,6 +726,77 @@ fun NewOrderBottomSheet(
                         colors = kalaFieldColors(),
                         modifier = Modifier.fillMaxWidth(),
                     )
+
+                    Text(
+                        text = "Status & Metode Pembayaran",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = TextSecondary,
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        KalaFilterChip(
+                            label = "Lunas",
+                            selected = isPaid,
+                            onClick = { isPaid = true },
+                        )
+                        KalaFilterChip(
+                            label = "Kasbon / Belum Bayar",
+                            selected = !isPaid,
+                            onClick = { isPaid = false },
+                        )
+                    }
+                    if (isPaid) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            PaymentMethod.entries.forEach { method ->
+                                KalaFilterChip(
+                                    label = method.label,
+                                    selected = paymentMethod == method,
+                                    onClick = { paymentMethod = method },
+                                )
+                            }
+                        }
+                    }
+
+                    if (isPaid && paymentMethod == PaymentMethod.TUNAI) {
+                        OutlinedTextField(
+                            value = paidAmountText,
+                            onValueChange = { raw -> paidAmountText = raw.filter { it.isDigit() } },
+                            label = { Text("Uang Diterima (Rp)") },
+                            placeholder = { Text(manualTotalAmount.toString()) },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            shape = KalaOrderShapes.Medium,
+                            colors = kalaFieldColors(),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            val quickAmounts = listOf(
+                                "Uang Pas" to manualTotalAmount,
+                                "Rp 10rb" to 10_000,
+                                "Rp 20rb" to 20_000,
+                                "Rp 50rb" to 50_000,
+                                "Rp 100rb" to 100_000,
+                            )
+                            items(quickAmounts) { (label, amount) ->
+                                KalaFilterChip(
+                                    label = label,
+                                    selected = parsedPaidAmount == amount && amount > 0,
+                                    onClick = { if (amount > 0) paidAmountText = amount.toString() },
+                                )
+                            }
+                        }
+                        if (parsedPaidAmount > 0 && manualTotalAmount > 0) {
+                            val statusText = if (parsedPaidAmount >= manualTotalAmount) {
+                                "Kembalian: ${RupiahFormatter.format(manualChangeAmount)}"
+                            } else {
+                                "Kurang: ${RupiahFormatter.format(manualTotalAmount - parsedPaidAmount)}"
+                            }
+                            Text(
+                                text = statusText,
+                                style = KalaOrderMonoStyles.CodeMedium.copy(fontWeight = FontWeight.SemiBold),
+                                color = if (parsedPaidAmount >= manualTotalAmount) PrimaryEmerald else StatusDibatalkanText,
+                            )
+                        }
+                    }
                 }
             }
 
@@ -739,7 +855,16 @@ fun NewOrderBottomSheet(
                         text = "Masukkan Antrean",
                         enabled = manualItems.isNotEmpty(),
                         onClick = {
-                            onSubmitManualOrder(customerName, customerPhone, OrderChannel.KASIR, manualItems, note)
+                            onSubmitManualOrder(
+                                customerName,
+                                customerPhone,
+                                OrderChannel.KASIR,
+                                manualItems,
+                                note,
+                                paymentMethod,
+                                if (isPaid) resolvedPaidAmount else 0,
+                                isPaid,
+                            )
                             onDismiss()
                         },
                         modifier = Modifier.testTag("submit_new_order_button"),

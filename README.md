@@ -16,7 +16,7 @@ Dibuat oleh **Alfa Tabi Mawarid**.
 
 ### 1. Kasir POS & Antrean Dapur
 - Alur status pesanan terstruktur: **Menunggu** → **Diproses** → **Selesai** atau **Dibatalkan**.
-- Pembuatan pesanan manual langsung dari kasir dengan pilihan saluran (**Kasir** / **WhatsApp**).
+- Pembuatan pesanan manual langsung dari kasir dengan pilihan saluran (**Kasir** / **WhatsApp**), status bayar (**Lunas** / **Kasbon**), metode pembayaran (**Tunai / QRIS / Transfer**), dan hitung kembalian otomatis.
 - Otomatisasi pengurangan stok saat pesanan masuk dan pengembalian stok saat pesanan dibatalkan.
 - Tampilan struk pesanan rapi yang bisa langsung dibagikan atau dijadikan bukti transaksi.
 
@@ -37,10 +37,10 @@ Dibuat oleh **Alfa Tabi Mawarid**.
 - Pengaturan ketersediaan stok harian dan fitur **Reset Data Selektif** (hapus pesanan, keuangan, menu, atau reset ke awal pabrik).
 
 ### 4. Manajemen Keuangan & Rekap Laporan
-- **Omzet Otomatis** dari seluruh pesanan berstatus *Selesai*.
+- **Omzet Otomatis** dari seluruh pesanan berstatus *Selesai & Lunas*, dipisah dari **Piutang / Kasbon Belum Lunas**.
 - Pencatatan manual untuk **Pengeluaran**, **Modal Usaha**, dan **Pemasukan Lain**.
 - Filter periode fleksibel: **Hari Ini**, **7 Hari Terakhir**, **Bulanan (dengan navigator antar bulan)**, dan **Semua Waktu**.
-- Ringkasan **Laba Bersih**, **Margin Keuntungan**, **Saldo Kas**, grafik batang **Arus Kas Masuk vs Keluar**, serta rincian pengeluaran terbesar per kategori.
+- Ringkasan **Laba Bersih**, **Margin Keuntungan**, **Saldo Kas**, **Omzet per Metode Bayar (Tunai / QRIS / Transfer)**, **Menu Terlaris (Top 5)**, grafik batang **Arus Kas Masuk vs Keluar**, serta rincian pengeluaran terbesar per kategori.
 - **Ekspor ke Excel (CSV UTF-8 BOM)** melalui *Storage Access Framework* (tanpa perlu izin akses penyimpanan) dan **Bagikan Ringkasan ke WhatsApp** satu ketuk.
 
 ### 5. Riwayat Transaksi & Dukungan Pengembang (QRIS)
@@ -54,7 +54,7 @@ Dibuat oleh **Alfa Tabi Mawarid**.
 - **Bahasa**: Kotlin
 - **UI Framework**: Jetpack Compose + Material Design 3
 - **Arsitektur**: MVVM (`ViewModel` + `StateFlow` + `Room Repository`)
-- **Penyimpanan Lokal**: Room SQLite (`KalaOrderDatabase` v4)
+- **Penyimpanan Lokal**: Room SQLite (`KalaOrderDatabase` v5 dengan migrasi eksplisit `MIGRATION_4_5` + **Backup & Restore JSON via SAF** tanpa izin penyimpanan)
 - **Layanan Latar Belakang**: `NotificationListenerService`, `ForegroundService` (`specialUse`), `BroadcastReceiver` (`BOOT_COMPLETED`)
 - **Ekspor & Berbagi File**: Android SAF (`CreateDocument`), `MediaStore` (API 29+), dan `FileProvider`
 

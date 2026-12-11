@@ -23,6 +23,7 @@ import com.example.data.OrderChannel
 import com.example.data.OrderLineItem
 import com.example.data.OrderRecord
 import com.example.data.OrderStatus
+import com.example.data.PaymentMethod
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -423,12 +424,33 @@ class KalaOrderViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
+    fun updateOrderPaymentStatus(order: OrderRecord, isPaid: Boolean) {
+        viewModelScope.launch {
+            val resolvedPaid = if (isPaid) {
+                if (order.paidAmount >= order.totalAmount) order.paidAmount else order.totalAmount
+            } else {
+                0
+            }
+            repository.updateOrderPaymentStatus(
+                orderId = order.id,
+                isPaid = isPaid,
+                paymentMethod = order.paymentMethod,
+                paidAmount = resolvedPaid,
+            )
+            val label = if (isPaid) "ditandai LUNAS" else "dicatat sebagai KASBON / Belum Lunas"
+            _snackbarMessages.tryEmit("Pesanan ${order.orderCode} $label")
+        }
+    }
+
     fun submitNewOrder(
         customerName: String,
         customerPhone: String,
         channel: OrderChannel,
         items: List<OrderLineItem>,
         note: String,
+        paymentMethod: PaymentMethod = PaymentMethod.TUNAI,
+        paidAmount: Int = 0,
+        isPaid: Boolean = true,
     ) {
         if (items.isEmpty()) return
         viewModelScope.launch {
@@ -438,10 +460,13 @@ class KalaOrderViewModel(application: Application) : AndroidViewModel(applicatio
                 channel = channel,
                 items = items,
                 note = note,
-                existingOrderCount = uiState.value.orders.size,
+                paymentMethod = paymentMethod,
+                paidAmount = paidAmount,
+                isPaid = isPaid,
             )
             val channelLabel = if (channel == OrderChannel.WHATSAPP) "WhatsApp" else "Kasir"
-            _snackbarMessages.tryEmit("Pesanan baru $code ($channelLabel) masuk ke antrean")
+            val payLabel = if (isPaid) paymentMethod.label else "Kasbon"
+            _snackbarMessages.tryEmit("Pesanan baru $code ($channelLabel • $payLabel) masuk ke antrean")
         }
     }
 
@@ -489,6 +514,22 @@ class KalaOrderViewModel(application: Application) : AndroidViewModel(applicatio
         viewModelScope.launch {
             repository.saveBotSettings(current.copy(setupCompleted = true))
             _snackbarMessages.tryEmit("Siap pakai! Kamu bisa mengisi menu kapan saja di tab Menu")
+        }
+    }
+
+    suspend fun buildBackupJson(): String = repository.exportBackupJson()
+
+    fun restoreBackupJson(rawJson: String) {
+        viewModelScope.launch {
+            runCatching { repository.restoreFromBackupJson(rawJson) }
+                .onSuccess { summary ->
+                    _snackbarMessages.tryEmit(
+                        "Backup dipulihkan: ${summary.menuCount} menu, ${summary.orderCount} order, ${summary.cashflowCount} catatan kas"
+                    )
+                }
+                .onFailure { err ->
+                    _snackbarMessages.tryEmit(err.message ?: "Gagal memulihkan file backup")
+                }
         }
     }
 

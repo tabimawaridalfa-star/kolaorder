@@ -1,5 +1,6 @@
 package com.example.data
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.PrimaryKey
 import org.json.JSONArray
@@ -48,6 +49,12 @@ data class OrderEntity(
     val note: String,
     val timestampLabel: String,
     val createdAtMillis: Long,
+    @ColumnInfo(defaultValue = "TUNAI")
+    val paymentMethod: String = PaymentMethod.TUNAI.name,
+    @ColumnInfo(defaultValue = "0")
+    val paidAmount: Int = 0,
+    @ColumnInfo(defaultValue = "1")
+    val isPaid: Boolean = true,
 ) {
     fun toRecord(): OrderRecord = OrderRecord(
         id = id,
@@ -61,6 +68,9 @@ data class OrderEntity(
         note = note,
         timestampLabel = timestampLabel,
         createdAtMillis = createdAtMillis,
+        paymentMethod = PaymentMethod.fromKey(paymentMethod),
+        paidAmount = paidAmount,
+        isPaid = isPaid,
     )
 
     companion object {

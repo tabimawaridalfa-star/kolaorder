@@ -79,6 +79,7 @@ import com.example.data.CashflowEntryRecord
 import com.example.data.MenuItemRecord
 import com.example.data.OrderChannel
 import com.example.data.OrderRecord
+import com.example.data.KalaOrderBackupEngine
 import com.example.data.QrisDonationHelper
 import com.example.ui.screens.BotSettingsScreen
 import com.example.ui.screens.BulkMenuMode
@@ -168,6 +169,47 @@ fun KalaOrderApp(
                     if (saved) "File CSV Excel berhasil disimpan!"
                     else "Gagal menyimpan file CSV. Coba pilih folder lain."
                 )
+            }
+        }
+    }
+
+    // Zero-permission SAF Backup JSON export launcher
+    val exportBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json"),
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                val saved = runCatching {
+                    val jsonContent = viewModel.buildBackupJson()
+                    context.contentResolver.openOutputStream(uri)?.use { stream ->
+                        stream.write(jsonContent.toByteArray(Charsets.UTF_8))
+                        stream.flush()
+                    } != null
+                }.getOrDefault(false)
+                snackbarHostState.showSnackbar(
+                    if (saved) "Backup data KalaOrder berhasil disimpan!"
+                    else "Gagal menyimpan file backup. Coba pilih folder lain."
+                )
+            }
+        }
+    }
+
+    // Zero-permission SAF Backup JSON restore launcher
+    val restoreBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                val rawJson = runCatching {
+                    context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use {
+                        it.readText()
+                    }
+                }.getOrNull()
+                if (rawJson.isNullOrBlank()) {
+                    snackbarHostState.showSnackbar("Gagal membaca file backup yang dipilih.")
+                } else {
+                    viewModel.restoreBackupJson(rawJson)
+                }
             }
         }
     }
@@ -425,6 +467,12 @@ fun KalaOrderApp(
                                 onResetCooldowns = viewModel::resetContactCooldowns,
                                 onOpenWhatsAppSimulator = { newOrderSheetChannel = OrderChannel.WHATSAPP },
                                 onOpenManualOrder = { newOrderSheetChannel = OrderChannel.KASIR },
+                                onExportBackupClick = {
+                                    exportBackupLauncher.launch(KalaOrderBackupEngine.suggestedBackupFileName())
+                                },
+                                onRestoreBackupClick = {
+                                    restoreBackupLauncher.launch(arrayOf("application/json", "text/plain"))
+                                },
                                 onOpenResetDataDialog = { showResetDataDialog = true },
                                 onOpenSetupWizard = { showSetupWizardManually = true },
                                 onOpenDonationSheet = { showDonationSheet = true },
@@ -510,6 +558,7 @@ fun KalaOrderApp(
             botSettings = uiState.botSettings,
             onDismiss = { selectedOrderForDetail = null },
             onUpdateStatus = { status -> viewModel.updateOrderStatus(latest, status) },
+            onTogglePaid = { nextPaid -> viewModel.updateOrderPaymentStatus(latest, nextPaid) },
             onSendWhatsAppStatus = { targetOrder, text ->
                 val opened = NotificationAccessHelper.openWhatsAppChat(
                     context = context,
@@ -531,8 +580,8 @@ fun KalaOrderApp(
             menuItems = uiState.menuItems,
             onDismiss = { newOrderSheetChannel = null },
             onSimulateNotification = viewModel::simulateWhatsAppNotification,
-            onSubmitManualOrder = { name, phone, selectedChannel, items, note ->
-                viewModel.submitNewOrder(name, phone, selectedChannel, items, note)
+            onSubmitManualOrder = { name, phone, selectedChannel, items, note, paymentMethod, paidAmount, isPaid ->
+                viewModel.submitNewOrder(name, phone, selectedChannel, items, note, paymentMethod, paidAmount, isPaid)
             },
         )
     }

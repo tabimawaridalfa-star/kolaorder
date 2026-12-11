@@ -327,6 +327,132 @@ fun FinanceScreen(
             }
         }
 
+        if (summary.incomeByPaymentMethod.isNotEmpty()) {
+            item(key = "finance_payment_method_breakdown") {
+                KalaOrderCard(contentPadding = PaddingValues(14.dp)) {
+                    Text(
+                        text = "Omzet per Metode Bayar",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = TextPrimary,
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        summary.incomeByPaymentMethod.forEach { item ->
+                            Surface(
+                                shape = KalaOrderShapes.Medium,
+                                color = FillSubtle,
+                                border = BorderStroke(1.dp, BorderSubtle),
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                                ) {
+                                    Text(
+                                        text = "${item.method.label} (${item.count}x)",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = TextSecondary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Text(
+                                        text = RupiahFormatter.formatCompact(item.amount),
+                                        style = KalaOrderMonoStyles.CodeMedium.copy(fontWeight = FontWeight.Bold),
+                                        color = PrimaryEmerald,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if (summary.unpaidOrderCount > 0) {
+            item(key = "finance_unpaid_kasbon_card") {
+                KalaOrderCard(
+                    containerColor = StatusMenungguBg,
+                    borderColor = StatusMenungguBorder,
+                    contentPadding = PaddingValues(14.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Column {
+                            Text(
+                                text = "Kasbon / Belum Lunas (${summary.unpaidOrderCount} order)",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = StatusMenungguText,
+                            )
+                            Text(
+                                text = "Belum dihitung ke omzet kas sampai ditandai Lunas",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = TextSecondary,
+                            )
+                        }
+                        Text(
+                            text = RupiahFormatter.format(summary.unpaidOrderTotal),
+                            style = KalaOrderMonoStyles.CodeLarge.copy(fontWeight = FontWeight.Bold),
+                            color = StatusMenungguText,
+                        )
+                    }
+                }
+            }
+        }
+
+        if (summary.topMenus.isNotEmpty()) {
+            item(key = "finance_top_menus_card") {
+                KalaOrderCard(contentPadding = PaddingValues(14.dp)) {
+                    Text(
+                        text = "Menu Terlaris (Top ${summary.topMenus.size})",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = TextPrimary,
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        summary.topMenus.forEachIndexed { idx, item ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier.weight(1f),
+                                ) {
+                                    Text(
+                                        text = "#${idx + 1}",
+                                        style = KalaOrderMonoStyles.CodeSmall.copy(fontWeight = FontWeight.Bold),
+                                        color = PrimaryEmerald,
+                                    )
+                                    Text(
+                                        text = item.menuName,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = TextPrimary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                Text(
+                                    text = "${item.totalQty}x • ${RupiahFormatter.formatCompact(item.totalRevenue)}",
+                                    style = KalaOrderMonoStyles.CodeSmall,
+                                    color = TextSecondary,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         // 2x2 Metric Grid (Order Income, Expense, Capital, Other Income)
         item(key = "finance_metric_grid") {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {

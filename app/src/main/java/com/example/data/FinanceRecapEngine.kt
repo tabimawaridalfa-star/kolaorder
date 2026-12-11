@@ -29,9 +29,16 @@ object FinanceRecapEngine {
         )
 
         val completedOrdersInRange = orders
-            .filter { it.status == OrderStatus.SELESAI }
+            .filter { it.status == OrderStatus.SELESAI && it.isPaid }
             .filter { it.createdAtMillis in rangeStart until rangeEndExclusive }
             .sortedByDescending { it.createdAtMillis }
+
+        val unpaidOrdersInRange = orders
+            .filter { it.status != OrderStatus.DIBATALKAN && !it.isPaid }
+            .filter { it.createdAtMillis in rangeStart until rangeEndExclusive }
+
+        val unpaidOrderTotal = unpaidOrdersInRange.sumOf { it.totalAmount }
+        val unpaidOrderCount = unpaidOrdersInRange.size
 
         val manualEntriesInRange = cashflowEntries
             .filter { it.createdAtMillis in rangeStart until rangeEndExclusive }
@@ -54,6 +61,30 @@ object FinanceRecapEngine {
         } else {
             0
         }
+
+        val incomeByPaymentMethod = PaymentMethod.entries.map { method ->
+            val matching = completedOrdersInRange.filter { it.paymentMethod == method }
+            PaymentMethodBreakdown(
+                method = method,
+                amount = matching.sumOf { it.totalAmount },
+                count = matching.size,
+            )
+        }
+
+        val topMenus = completedOrdersInRange
+            .flatMap { it.items }
+            .groupBy { it.menuCode.ifBlank { it.menuName } }
+            .map { (_, lines) ->
+                val first = lines.first()
+                TopMenuBreakdown(
+                    menuCode = first.menuCode,
+                    menuName = first.menuName,
+                    totalQty = lines.sumOf { it.quantity },
+                    totalRevenue = lines.sumOf { it.subtotal },
+                )
+            }
+            .sortedWith(compareByDescending<TopMenuBreakdown> { it.totalQty }.thenByDescending { it.totalRevenue })
+            .take(5)
 
         val expenseByCategory = expenses
             .groupBy { it.category.ifBlank { "Lainnya" } }
@@ -115,6 +146,10 @@ object FinanceRecapEngine {
             profitMarginPercent = profitMarginPercent,
             completedOrders = completedOrdersInRange,
             manualEntries = manualEntriesInRange,
+            unpaidOrderTotal = unpaidOrderTotal,
+            unpaidOrderCount = unpaidOrderCount,
+            incomeByPaymentMethod = incomeByPaymentMethod,
+            topMenus = topMenus,
             expenseByCategory = expenseByCategory,
             chartPoints = chartPoints,
             ledgerItems = unifiedLedger,
@@ -132,6 +167,9 @@ object FinanceRecapEngine {
             appendLine("Dicetak: $printedAt")
             appendLine("────────────────────────")
             appendLine("• Pemasukan Order (${summary.completedOrderCount}x): ${RupiahFormatter.format(summary.totalOrderIncome)}")
+            summary.incomeByPaymentMethod.filter { it.count > 0 }.forEach { pm ->
+                appendLine("  - ${pm.method.label} (${pm.count}x): ${RupiahFormatter.format(pm.amount)}")
+            }
             if (summary.totalOtherIncome > 0) {
                 appendLine("• Pemasukan Lain (${summary.otherIncomeCount}x): ${RupiahFormatter.format(summary.totalOtherIncome)}")
             }
@@ -139,9 +177,19 @@ object FinanceRecapEngine {
             appendLine("────────────────────────")
             appendLine("*Laba Bersih: ${RupiahFormatter.formatSigned(summary.netProfit)}*")
             appendLine("Margin Keuntungan: ${summary.profitMarginPercent}%")
+            if (summary.unpaidOrderCount > 0) {
+                appendLine("Piutang / Kasbon (${summary.unpaidOrderCount}x): ${RupiahFormatter.format(summary.unpaidOrderTotal)}")
+            }
             if (summary.totalCapital > 0) {
                 appendLine("Modal Usaha Tercatat: ${RupiahFormatter.format(summary.totalCapital)}")
                 appendLine("Saldo Kas Total: ${RupiahFormatter.format(summary.netCashBalance)}")
+            }
+            if (summary.topMenus.isNotEmpty()) {
+                appendLine()
+                appendLine("*Menu Terlaris:*")
+                summary.topMenus.forEachIndexed { idx, item ->
+                    appendLine("${idx + 1}. ${item.menuName} (${item.totalQty}x) — ${RupiahFormatter.format(item.totalRevenue)}")
+                }
             }
             if (summary.expenseByCategory.isNotEmpty()) {
                 appendLine()
@@ -186,12 +234,13 @@ object FinanceRecapEngine {
             appendLine("Laba Bersih,${summary.netProfit},${csv("Margin ${summary.profitMarginPercent}%")}")
             appendLine("Modal Usaha,${summary.totalCapital},${csv("${summary.capitalCount} catatan modal")}")
             appendLine("Saldo Kas Total,${summary.netCashBalance},${csv("Modal + Laba Bersih")}")
+            appendLine("Piutang / Kasbon Belum Lunas,${summary.unpaidOrderTotal},${csv("${summary.unpaidOrderCount} pesanan belum lunas")}")
             appendLine()
 
             appendLine("RINCIAN PENJUALAN ORDER SELESAI")
-            appendLine("Tanggal,Waktu,Kode Order,Pelanggan,Kanal,Jumlah Item,Nominal (Rp),Catatan")
+            appendLine("Tanggal,Waktu,Kode Order,Pelanggan,Kanal,Metode Bayar,Jumlah Item,Nominal (Rp),Catatan")
             if (summary.completedOrders.isEmpty()) {
-                appendLine("Belum ada pesanan selesai pada periode ini,,,,,,,")
+                appendLine("Belum ada pesanan selesai pada periode ini,,,,,,,,")
             } else {
                 summary.completedOrders.forEach { order ->
                     val d = Date(order.createdAtMillis)
@@ -202,6 +251,7 @@ object FinanceRecapEngine {
                             csv(order.orderCode),
                             csv(order.customerName),
                             csv(order.channel.label),
+                            csv(order.paymentMethod.label),
                             order.totalItemCount.toString(),
                             order.totalAmount.toString(),
                             csv(order.note),

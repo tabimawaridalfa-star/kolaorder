@@ -41,8 +41,17 @@ interface OrderDao {
     @Query("SELECT * FROM orders ORDER BY createdAtMillis DESC")
     fun observeAll(): Flow<List<OrderEntity>>
 
+    @Query("SELECT * FROM orders ORDER BY createdAtMillis ASC")
+    suspend fun getAllSnapshot(): List<OrderEntity>
+
     @Query("SELECT * FROM orders WHERE id = :orderId LIMIT 1")
     suspend fun getById(orderId: Long): OrderEntity?
+
+    @Query("SELECT * FROM orders WHERE UPPER(orderCode) = UPPER(:orderCode) LIMIT 1")
+    suspend fun getByOrderCode(orderCode: String): OrderEntity?
+
+    @Query("SELECT COALESCE(MAX(id), 0) FROM orders")
+    suspend fun getMaxId(): Long
 
     @Query("SELECT COUNT(*) FROM orders")
     suspend fun count(): Int
@@ -55,6 +64,9 @@ interface OrderDao {
 
     @Query("UPDATE orders SET status = :status WHERE id = :orderId")
     suspend fun updateStatus(orderId: Long, status: String)
+
+    @Query("UPDATE orders SET isPaid = :isPaid, paymentMethod = :paymentMethod, paidAmount = :paidAmount WHERE id = :orderId")
+    suspend fun updatePaymentStatus(orderId: Long, isPaid: Boolean, paymentMethod: String, paidAmount: Int)
 
     @Query("DELETE FROM orders")
     suspend fun clearAll()
@@ -100,6 +112,9 @@ interface BotActivityLogDao {
 interface CashflowDao {
     @Query("SELECT * FROM cashflow_entries ORDER BY createdAtMillis DESC")
     fun observeAll(): Flow<List<CashflowEntryEntity>>
+
+    @Query("SELECT * FROM cashflow_entries ORDER BY createdAtMillis ASC")
+    suspend fun getAllSnapshot(): List<CashflowEntryEntity>
 
     @Query("SELECT COUNT(*) FROM cashflow_entries")
     suspend fun count(): Int

@@ -113,6 +113,8 @@ fun BotSettingsScreen(
     onResetCooldowns: () -> Unit,
     onOpenWhatsAppSimulator: () -> Unit,
     onOpenManualOrder: () -> Unit,
+    onExportBackupClick: () -> Unit,
+    onRestoreBackupClick: () -> Unit,
     onOpenResetDataDialog: () -> Unit,
     onOpenSetupWizard: () -> Unit,
     onOpenDonationSheet: () -> Unit,
@@ -745,6 +747,26 @@ fun BotSettingsScreen(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
+                    KalaSecondaryButton(
+                        text = "Backup JSON",
+                        onClick = onExportBackupClick,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("export_backup_json_button"),
+                    )
+                    KalaSecondaryButton(
+                        text = "Pulihkan Data",
+                        onClick = onRestoreBackupClick,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("restore_backup_json_button"),
+                    )
+                }
+                Spacer(modifier = Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
                     KalaDestructiveOutlineButton(
                         text = "Reset Data",
                         onClick = onOpenResetDataDialog,
@@ -931,11 +953,12 @@ private fun ReadinessCheckRow(
 private fun BotActivityLogRow(log: BotActivityLogRecord) {
     val (bg, fg, border) = when (log.outcome) {
         BotLogOutcome.CREATED_ORDER -> Triple(StatusSelesaiBg, StatusSelesaiText, StatusSelesaiBorder)
-        BotLogOutcome.SENT_WELCOME -> Triple(StatusDiprosesBg, StatusDiprosesText, StatusDiprosesBorder)
+        BotLogOutcome.SENT_WELCOME, BotLogOutcome.CHECKED_STATUS -> Triple(StatusDiprosesBg, StatusDiprosesText, StatusDiprosesBorder)
         BotLogOutcome.OUT_OF_STOCK, BotLogOutcome.SENT_CLOSED, BotLogOutcome.IGNORED_COOLDOWN ->
             Triple(StatusMenungguBg, StatusMenungguText, StatusMenungguBorder)
         BotLogOutcome.IGNORED_GROUP -> Triple(FillSubtle, TextSecondary, BorderSubtle)
-        BotLogOutcome.FAILED_REPLY -> Triple(StatusDibatalkanBg, StatusDibatalkanText, StatusDibatalkanBorder)
+        BotLogOutcome.FAILED_REPLY, BotLogOutcome.CANCELLED_ORDER ->
+            Triple(StatusDibatalkanBg, StatusDibatalkanText, StatusDibatalkanBorder)
     }
 
     Surface(

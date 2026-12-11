@@ -28,6 +28,17 @@ enum class OrderChannel(val label: String) {
     }
 }
 
+enum class PaymentMethod(val label: String) {
+    TUNAI("Tunai"),
+    QRIS("QRIS"),
+    TRANSFER("Transfer");
+
+    companion object {
+        fun fromKey(key: String): PaymentMethod =
+            entries.firstOrNull { it.name.equals(key, ignoreCase = true) } ?: TUNAI
+    }
+}
+
 enum class MenuCategory(val label: String) {
     MAKANAN("Makanan"),
     MINUMAN("Minuman"),
@@ -42,6 +53,8 @@ enum class MenuCategory(val label: String) {
 enum class BotLogOutcome(val label: String) {
     SENT_WELCOME("Balas Menu"),
     CREATED_ORDER("Order Masuk"),
+    CHECKED_STATUS("Cek Status"),
+    CANCELLED_ORDER("Order Batal"),
     OUT_OF_STOCK("Stok Habis"),
     SENT_CLOSED("Toko Tutup"),
     IGNORED_GROUP("Abaikan Grup"),
@@ -75,8 +88,12 @@ data class OrderRecord(
     val note: String,
     val timestampLabel: String,
     val createdAtMillis: Long,
+    val paymentMethod: PaymentMethod = PaymentMethod.TUNAI,
+    val paidAmount: Int = 0,
+    val isPaid: Boolean = true,
 ) {
     val totalItemCount: Int get() = items.sumOf { it.quantity }
+    val changeAmount: Int get() = if (isPaid) (paidAmount - totalAmount).coerceAtLeast(0) else 0
 }
 
 data class MenuItemRecord(
@@ -288,6 +305,19 @@ data class CategoryExpenseBreakdown(
     val ratio: Float,
 )
 
+data class PaymentMethodBreakdown(
+    val method: PaymentMethod,
+    val amount: Int,
+    val count: Int,
+)
+
+data class TopMenuBreakdown(
+    val menuCode: String,
+    val menuName: String,
+    val totalQty: Int,
+    val totalRevenue: Int,
+)
+
 data class DailyCashflowPoint(
     val label: String,
     val income: Int,
@@ -311,6 +341,10 @@ data class FinanceSummaryState(
     val profitMarginPercent: Int = 0,
     val completedOrders: List<OrderRecord> = emptyList(),
     val manualEntries: List<CashflowEntryRecord> = emptyList(),
+    val unpaidOrderTotal: Int = 0,
+    val unpaidOrderCount: Int = 0,
+    val incomeByPaymentMethod: List<PaymentMethodBreakdown> = emptyList(),
+    val topMenus: List<TopMenuBreakdown> = emptyList(),
     val expenseByCategory: List<CategoryExpenseBreakdown> = emptyList(),
     val chartPoints: List<DailyCashflowPoint> = emptyList(),
     val ledgerItems: List<FinanceLedgerItem> = emptyList(),

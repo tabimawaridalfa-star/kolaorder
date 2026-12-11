@@ -8,6 +8,7 @@ import com.example.data.MenuCategory
 import com.example.data.MenuItemRecord
 import com.example.data.OrderChannel
 import com.example.data.OrderLineItem
+import com.example.data.OrderStatus
 import com.example.data.RupiahFormatter
 import java.util.Locale
 
@@ -29,6 +30,9 @@ class WhatsAppAutoReplyEngine(
         private val MENU_KEYWORDS = listOf(
             "menu", "daftar", "harga", "katalog", "list", "kode",
         )
+
+        private val STATUS_CMD_REGEX = Regex("""^status\s+#?(ko-\d+)\b""", RegexOption.IGNORE_CASE)
+        private val CANCEL_CMD_REGEX = Regex("""^batal\s+#?(ko-\d+)\b""", RegexOption.IGNORE_CASE)
 
         fun buildWelcomeAndMenuReply(
             settings: BotSettings,
@@ -218,6 +222,81 @@ class WhatsAppAutoReplyEngine(
                 shouldReply = true,
                 replyText = closedReply,
                 outcome = BotLogOutcome.SENT_CLOSED,
+            )
+        }
+
+        // 4b. Cek STATUS <KODE_ORDER> (always processed, never blocked by welcome cooldown)
+        STATUS_CMD_REGEX.find(trimmedMessage)?.let { match ->
+            val code = match.groupValues[1].uppercase()
+            val order = repository.getOrderByCode(code)
+            val reply = if (order == null) {
+                "Pesanan *$code* tidak ditemukan di *${settings.storeName}*. Pastikan kode pesanan benar ya Kak."
+            } else {
+                val summary = order.items.joinToString("\n") {
+                    "• ${it.quantity}x ${it.menuName} = ${RupiahFormatter.format(it.subtotal)}"
+                }
+                "📋 *Status Pesanan ${order.orderCode}*\n" +
+                    "Status: *${order.status.label}*\n" +
+                    "$summary\n" +
+                    "💰 Total: *${RupiahFormatter.format(order.totalAmount)}*"
+            }
+            repository.saveContactState(
+                BotContactStateEntity(
+                    contactKey = contactKey,
+                    lastWelcomeAtMillis = prevState?.lastWelcomeAtMillis ?: 0L,
+                    lastMessageFingerprint = fingerprint,
+                    lastMessageAtMillis = now,
+                )
+            )
+            repository.logBotActivity(
+                senderName = senderName,
+                sourceApp = sourceAppLabel,
+                incomingMessage = trimmedMessage,
+                replyPreview = reply,
+                outcome = BotLogOutcome.CHECKED_STATUS,
+            )
+            return BotReplyDecision(
+                shouldReply = true,
+                replyText = reply,
+                outcome = BotLogOutcome.CHECKED_STATUS,
+            )
+        }
+
+        // 4c. Cek BATAL <KODE_ORDER> (only original sender & while still MENUNGGU)
+        CANCEL_CMD_REGEX.find(trimmedMessage)?.let { match ->
+            val code = match.groupValues[1].uppercase()
+            val order = repository.getOrderByCode(code)
+            val reply = when {
+                order == null ->
+                    "Pesanan *$code* tidak ditemukan. Pastikan kode pesanan benar ya Kak."
+                !order.customerName.equals(senderName.trim(), ignoreCase = true) ->
+                    "Maaf Kak, pesanan *$code* hanya bisa dibatalkan dari kontak pemesan aslinya."
+                order.status != OrderStatus.MENUNGGU ->
+                    "Pesanan *${order.orderCode}* sudah berstatus *${order.status.label}* sehingga tidak bisa dibatalkan otomatis. Silakan hubungi kasir ya Kak."
+                else -> {
+                    repository.updateOrderStatus(order.id, OrderStatus.DIBATALKAN)
+                    "Pesanan *${order.orderCode}* berhasil *DIBATALKAN* dan stok sudah dikembalikan. Terima kasih Kak!"
+                }
+            }
+            repository.saveContactState(
+                BotContactStateEntity(
+                    contactKey = contactKey,
+                    lastWelcomeAtMillis = prevState?.lastWelcomeAtMillis ?: 0L,
+                    lastMessageFingerprint = fingerprint,
+                    lastMessageAtMillis = now,
+                )
+            )
+            repository.logBotActivity(
+                senderName = senderName,
+                sourceApp = sourceAppLabel,
+                incomingMessage = trimmedMessage,
+                replyPreview = reply,
+                outcome = BotLogOutcome.CANCELLED_ORDER,
+            )
+            return BotReplyDecision(
+                shouldReply = true,
+                replyText = reply,
+                outcome = BotLogOutcome.CANCELLED_ORDER,
             )
         }
 
